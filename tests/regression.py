@@ -100,9 +100,9 @@ def main() -> int:
           set(nums(out6, 2)) == {14, 3, 10, 7}, str(nums(out6, 2)))
     check("A6 后半叠装订面 = 4,13 | 8,9",
           set(nums(out6, 3)) == {4, 13, 8, 9}, str(nums(out6, 3)))
-    # 帖内对半分：4 张纸 → 上半 1、2 张，下半 3、4 张。切一刀后两叠各自有序，
-    # 叠齐即装订；旧实现是 1、3 在上 / 2、4 在下，得交叉挑纸
-    check("A6 配对是帖内对半分（不是相邻两张）",
+    # 整叠对半分：4 张纸 → 上半 1、2 张，下半 3、4 张。切一刀后上半叠放下半叠
+    # 就恢复成印刷顺序，一张不用挑；旧实现是相邻两张配一张，切开后得逐张归位
+    check("A6 按整叠对半分配对",
           set(nums(out6, 0)) == {16, 1} | {12, 5} and set(nums(out6, 2)) == {14, 3} | {10, 7},
           "上下两半的纸序不对")
 
@@ -242,12 +242,13 @@ def main() -> int:
     check("不分帖：16 面 → 2 张 A4（4 张纸对半分）", st_one["sheets"] == 2, str(st_one["sheets"]))
     check("不分帖：整本对半分 = 16,1 | 12,5",
           set(nums(out_one, 0)) == {16, 1, 12, 5}, str(nums(out_one, 0)))
-    # 同样 16 面、不勾不分帖、每册 8 面 → 2 帖，各自对半分，第一张纸只装 8 面那帖
+    # 同样 16 面、不勾不分帖、每册 8 面 → 2 帖；配对仍按整叠对半分（跨帖），
+    # 所以第一张纸的上半是帖1 第 1 张、下半是帖2 第 1 张
     st_two = pdfops.impose_booklet(src16, os.path.join(TMP, "b_two.pdf"),
                                    max_sheets=2, book_size="A6")
-    check("按帖：16 面分 2 帖，各自对半分", st_two["signatures"] == 2, str(st_two["signatures"]))
-    check("按帖：第一张纸是 8,1 | 6,3",
-          set(nums(os.path.join(TMP, "b_two.pdf"), 0)) == {8, 1, 6, 3},
+    check("分帖：16 面分 2 帖", st_two["signatures"] == 2, str(st_two["signatures"]))
+    check("分帖也按整叠对半分：第一张纸 = 8,1 | 16,9",
+          set(nums(os.path.join(TMP, "b_two.pdf"), 0)) == {8, 1, 16, 9},
           str(nums(os.path.join(TMP, "b_two.pdf"), 0)))
 
     # ---------------- 整页空白（没有内容流）----------------
