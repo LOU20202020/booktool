@@ -68,6 +68,14 @@ class BookletPage(ToolPage):
         basic.lay.addWidget(self.book_size)
         self.size_hint = Hint("A4 一张 = 2 面 A5；对折即成一册")
         basic.lay.addWidget(self.size_hint)
+        self.one_sig = QCheckBox("A6 整本一帖（不分帖）")
+        self.one_sig.setToolTip("整本当一个帖：切完把上半叠放到下半叠上就是整本，"
+                                "不用按帖分开装订。页数多时一帖折不动，得锁线或分册")
+        self.one_sig.stateChanged.connect(lambda _=0: self._one_sig_changed())
+        basic.lay.addWidget(self.one_sig)
+        self.one_sig_hint = Hint("")
+        self.one_sig_hint.setWordWrap(True)
+        basic.lay.addWidget(self.one_sig_hint)
         self.cut_len = Stepper(8, 0, 30, 1, "mm")
         self.cut_len.valueChanged.connect(lambda _=0: self._cut_changed())
         self.add_row(basic.lay, "A6 裁切线", self.cut_len)
@@ -132,6 +140,7 @@ class BookletPage(ToolPage):
         self._timer.timeout.connect(self._preview_now)
         self._cut_changed()          # 默认 A5：裁切线控件直接灰掉，别让人以为它在起作用
         self._punch_changed()        # 打孔默认不开，子控件跟着灰
+        self._one_sig_changed()      # 不分帖只对 A6 有效
         self._refresh_wording()      # 打印提示 / 每册页数说明按当前规格写
 
     def _on_preset(self, i):
@@ -168,8 +177,30 @@ class BookletPage(ToolPage):
         if n % step:
             self.pages_per_sig.set_value(max(step, int(round(n / float(step))) * step))
         self._refresh_wording()
+        self._one_sig_changed()
         self._cut_changed()
         self._punch_changed()          # 折缝高度跟着 A5/A6 变，提示要重算
+
+    def _one_sig_changed(self):
+        """整本一帖只对 A6 有意义；勾上就整本对半分，不用按帖分开装订。"""
+        if not hasattr(self, "one_sig"):
+            return
+        a6 = self.book_size.index() == 1
+        self.one_sig.setEnabled(a6)
+        self.one_sig_hint.setEnabled(a6)
+        on = a6 and self.one_sig.isChecked()
+        self.pages_per_sig.setEnabled(not on)      # 不分帖时「每册页数」不起作用
+        if not a6:
+            self.one_sig_hint.setText("只有 A6 才有这个：A5 一折就是一本，本来就不分帖。")
+        elif on:
+            self.one_sig_hint.setText(
+                "整本当一帖：全部打完、整叠一刀切、上半叠放到下半叠上就是整本。"
+                "帖数会变成 1，页数多了（>64 面）骑马钉撑不住，要锁线或分册。")
+        else:
+            self.one_sig_hint.setText(
+                "不勾 = 按「每册页数」分帖，每帖各自对半分、各自装订（骑缝钉/锁线的常规做法）。")
+        self._refresh_wording()
+        self._params_changed()
 
     def _cut_changed(self):
         """裁切线只对 A6 有意义：A5 是对折成书，切一刀反而把成品切坏。
@@ -196,7 +227,7 @@ class BookletPage(ToolPage):
         return {"每册页数": self.pages_per_sig, "起始页": self.start_page,
                 "装订": self.binding, "成书": self.book_size,
                 "缩放": self.mode, "页边距": self.margin, "镜像": self.mirror,
-                "裁切线": self.cut_len, "空白页": self.pad,
+                "裁切线": self.cut_len, "空白页": self.pad, "不分帖": self.one_sig,
                 "打孔": self.punch, "孔数": self.punch_n, "孔位离切口": self.punch_edge,
                 "点大小": self.punch_dot, "折缝虚线": self.punch_foldline}
 
@@ -255,6 +286,11 @@ class BookletPage(ToolPage):
     def _tip_text(self) -> str:
         """打印提示：A5 是折一次就成书，A6 是整叠切一刀再叠。两者流程完全不同。"""
         if self.book_size.index() == 1:
+            if self.one_sig.isChecked():
+                return ("双面打印 · 短边翻转 · 缩放 100%\n"
+                        "全部打印完、整叠码齐，对着裁切线一刀横切\n"
+                        "上半叠整叠放到下半叠上——那就是整本书，不用按帖分开\n"
+                        "整叠沿竖中线对折；打孔/缝线一次穿整叠")
             return ("双面打印 · 短边翻转 · 缩放 100%\n"
                     "全部打印完、整叠码齐，对着纸边的裁切线一刀横切\n"
                     "上半叠整叠放到下半叠上（不用挑纸），再整叠沿竖中线对折\n"
@@ -271,7 +307,9 @@ class BookletPage(ToolPage):
         n = int(self.pages_per_sig.value())
         sheets = max(1, n // 4)
         self.pages_per_sig.set_range(4, 200, self._sig_step())   # ± 按钮也跟着 4/8 走
-        if a6:
+        if a6 and self.one_sig.isChecked():
+            self.sig_hint.setText("整本一帖：这一项不起作用，全部页数都在一帖里。")
+        elif a6:
             self.sig_hint.setText(
                 f"8 的倍数；填 {n} = 每册 {sheets} 张纸 → 印 {math.ceil(sheets / 2)} 张 A4"
                 f"（一张 A4 装两页，所以张数要成双）")
@@ -304,6 +342,8 @@ class BookletPage(ToolPage):
             return
         self._update_scale_hint(n)
         per_sig = self._sheets_per_sig()
+        if self.book_size.index() == 1 and self.one_sig.isChecked():
+            per_sig = 10 ** 6              # 整本一帖：不分帖
         skip = max(0, int(self.start_page.value()) - 1)
         # 补白页要算进页数：册数/张数/空白全都会变，预览和统计必须一致
         total = max(0, n - skip) + 2 * self._pad_count()
@@ -456,7 +496,8 @@ class BookletPage(ToolPage):
                     skip=max(0, int(self.start_page.value()) - 1),
                     book_size="A6" if self.book_size.index() == 1 else "A5",
                     cut_marks=cut > 0, cut_mark_mm=cut,
-                    punch=punch, pad_blank=self._pad_count())
+                    punch=punch, pad_blank=self._pad_count(),
+                    one_sig=(self.book_size.index() == 1 and self.one_sig.isChecked()))
 
     def run_batch(self):
         from PySide6.QtWidgets import QMessageBox

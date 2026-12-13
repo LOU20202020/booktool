@@ -412,7 +412,8 @@ def impose_booklet(src_path: str, out_path: str, max_sheets: int = 5,
                    cut_marks: bool = True,
                    cut_mark_mm: float = 8.0,
                    punch: dict | None = None,
-                   pad_blank: int = 0) -> dict:
+                   pad_blank: int = 0,
+                   one_sig: bool = False) -> dict:
     """小册子拼版。
 
     cut_marks / cut_mark_mm 只对 book_size="A6" 有效：中线左右纸边各画一条
@@ -423,6 +424,10 @@ def impose_booklet(src_path: str, out_path: str, max_sheets: int = 5,
 
     pad_blank：在"跳过前几页/起始页"之后的那一段前后，各补 pad_blank 张真空白页
     （整本前后各补一次，不是每帖都补）。
+
+    one_sig：只对 A6 有效。整本当成一帖（不分帖），这样整叠一刀切开后
+    "上半叠放到下半叠上"就是整本对半分。注意：一帖 = 全书一次折叠/装订，
+    页数多了骑马钉撑不住，得锁线或分册。
     """
     src = fitz.open(src_path)
     pad = max(0, int(pad_blank))
@@ -443,6 +448,8 @@ def impose_booklet(src_path: str, out_path: str, max_sheets: int = 5,
     # 单数会白掉半张纸，所以按偶数张分帖
     if book_size == "A6":
         max_sheets = max(2, int(max_sheets) // 2 * 2)
+        if one_sig:
+            max_sheets = 10 ** 6          # 不分帖：整本一帖，整叠一刀切完就是对半分
     plan = booklet_plan(len(src), max_sheets, skip, start_page,
                         split_signatures_a6 if book_size == "A6" else None)
     out = fitz.open()
@@ -520,6 +527,7 @@ def impose_booklet(src_path: str, out_path: str, max_sheets: int = 5,
             "punch": po if show_punch else None,
             "punch_dots": punch_dots,
             "pad_blank": pad,
+            "one_sig": bool(one_sig and book_size == "A6"),
             "margins_mm": _edge_margins(_cells, (("right", "center"), ("left", "center")),
                                         sheet_w, sheet_h, _pw, _ph, margin, True)}
 

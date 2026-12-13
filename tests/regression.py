@@ -234,6 +234,22 @@ def main() -> int:
           st_odd["sheets"] == 2 and st_odd["pages"] == 4,
           f"{st_odd['sheets']} 张 / {st_odd['pages']} 页")
 
+    # ---------------- A6 整本一帖（不分帖）----------------
+    # 勾上就是整本对半分：16 面 = 4 张纸，上半 1、2 张 / 下半 3、4 张
+    out_one = os.path.join(TMP, "b_one.pdf")
+    st_one = pdfops.impose_booklet(src16, out_one, max_sheets=2, book_size="A6", one_sig=True)
+    check("不分帖：整本只有 1 帖", st_one["signatures"] == 1, str(st_one["signatures"]))
+    check("不分帖：16 面 → 2 张 A4（4 张纸对半分）", st_one["sheets"] == 2, str(st_one["sheets"]))
+    check("不分帖：整本对半分 = 16,1 | 12,5",
+          set(nums(out_one, 0)) == {16, 1, 12, 5}, str(nums(out_one, 0)))
+    # 同样 16 面、不勾不分帖、每册 8 面 → 2 帖，各自对半分，第一张纸只装 8 面那帖
+    st_two = pdfops.impose_booklet(src16, os.path.join(TMP, "b_two.pdf"),
+                                   max_sheets=2, book_size="A6")
+    check("按帖：16 面分 2 帖，各自对半分", st_two["signatures"] == 2, str(st_two["signatures"]))
+    check("按帖：第一张纸是 8,1 | 6,3",
+          set(nums(os.path.join(TMP, "b_two.pdf"), 0)) == {8, 1, 6, 3},
+          str(nums(os.path.join(TMP, "b_two.pdf"), 0)))
+
     # ---------------- 整页空白（没有内容流）----------------
     # 真书稿里章前页、凑印张的空白页就是这种：show_pdf_page 抛
     # "nothing to show - source page empty"，一个空白页就能让整本拼不出来
