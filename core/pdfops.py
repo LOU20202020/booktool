@@ -89,6 +89,12 @@ def place_page(dst: fitz.Page, src: fitz.Document, pno: int, cell: fitz.Rect,
     if rotate % 180 == 90:
         sw, sh = sh, sw
 
+    # 真空白页（没有内容流）：show_pdf_page 会抛 "nothing to show - source page empty"，
+    # 一本书里有几个整页空白（章前页、凑印张）就能让整本拼版失败，所以这里直接跳过 ——
+    # 该格留白本来也是它该有的样子。
+    if not src_page.get_contents():
+        return
+
     if mode == "center":
         w = min(sw, r.width)
         h = min(sh, r.height)
@@ -244,7 +250,9 @@ def _a6_from_a5(doc5: fitz.Document, cut_marks: bool = True,
                 if idx >= n:
                     continue
                 cell = fitz.Rect(0, j * half_h, A4_W, (j + 1) * half_h)
-                page.show_pdf_page(cell, doc5, idx, keep_proportion=True)
+                # 走 place_page：整面全空白时 A5 那张纸自己没有内容流，
+                # 直接 show_pdf_page 同样会抛 source page empty
+                place_page(page, doc5, idx, cell, mode="contain")
             if cut_marks:
                 draw_cut_mark(page, half_h, cut_mark_mm * MM)
     return out

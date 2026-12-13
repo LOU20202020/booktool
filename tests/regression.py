@@ -122,6 +122,50 @@ def main() -> int:
     check("裁切线长度可调（15mm）", abs(long_seg - 15 * pdfops.MM) < 0.4, f"{long_seg:.1f}pt")
     check("A5 小册子不长裁切线", len(cut_segments(out)) == 0, str(cut_segments(out)))
 
+    # ---------------- 整页空白（没有内容流）----------------
+    # 真书稿里章前页、凑印张的空白页就是这种：show_pdf_page 抛
+    # "nothing to show - source page empty"，一个空白页就能让整本拼不出来
+    srcbl = os.path.join(TMP, "s_blank.pdf")
+    db = fitz.open()
+    for i in range(8):
+        pg = db.new_page(width=419.53, height=595.28)
+        if i != 3:                         # 第 4 页一个字都不写 = 真空白页
+            pg.insert_text((60, 120), str(i + 1), fontname="helv", fontsize=90)
+    db.save(srcbl)
+    db.close()
+    with fitz.open(srcbl) as d:
+        check("样张第 4 页确实没有内容流", d[3].get_contents() == [], "样张不是真空白页")
+
+    def try_booklet(srcp, outp, **kw) -> str:
+        try:
+            pdfops.impose_booklet(srcp, outp, **kw)
+            return ""
+        except Exception as e:                      # noqa: BLE001
+            return f"{type(e).__name__}: {e}"
+
+    err = try_booklet(srcbl, os.path.join(TMP, "b_blank.pdf"), max_sheets=5)
+    check("空白页不让小册子拼版失败（A5）", not err, err)
+    with fitz.open(os.path.join(TMP, "b_blank.pdf")) as d:
+        check("空白页没影响张数", len(d) == 4, f"got {len(d)}")
+        check("空白页没把别的页顶替掉",
+              set(nums(os.path.join(TMP, "b_blank.pdf"), 0)) == {8, 1}
+              and set(nums(os.path.join(TMP, "b_blank.pdf"), 1)) == {2, 7},
+              str(nums(os.path.join(TMP, "b_blank.pdf"), 0)))
+    err = try_booklet(srcbl, os.path.join(TMP, "b_blank_a6.pdf"), book_size="A6")
+    check("空白页不让 A6 拼版失败", not err, err)
+
+    srcall = os.path.join(TMP, "s_allblank.pdf")
+    da = fitz.open()
+    for _ in range(4):
+        da.new_page(width=419.53, height=595.28)
+    da.save(srcall)
+    da.close()
+    allblank = os.path.join(TMP, "b_allblank.pdf")
+    err = try_booklet(srcall, allblank, book_size="A6")
+    check("整本全空白也不炸（A6）", not err, err)
+    with fitz.open(allblank) as d:
+        check("全空白 A6 仍是 2 张纸", len(d) == 2, f"got {len(d)}")
+
     # ---------------- 补空白 ----------------
     src14 = make_pdf("s14.pdf", 14)
     out14 = os.path.join(TMP, "b14.pdf")
