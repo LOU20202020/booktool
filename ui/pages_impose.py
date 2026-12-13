@@ -44,7 +44,9 @@ class BookletPage(ToolPage):
         self.pages_per_sig = Stepper(20, 4, 200, 4, "面")
         self.pages_per_sig.valueChanged.connect(self._sig_changed)
         self.add_row(basic.lay, "每册页数", self.pages_per_sig)
-        basic.lay.addWidget(Hint("4 的倍数；填 20 就是每册 5 张纸"))
+        self.sig_hint = Hint("4 的倍数；填 20 就是每册 5 张纸")
+        self.sig_hint.setWordWrap(True)
+        basic.lay.addWidget(self.sig_hint)
 
         self.start_page = Stepper(1, 1, 9999, 1, "页")
         self.start_page.valueChanged.connect(lambda _=0: self._params_changed())
@@ -116,9 +118,9 @@ class BookletPage(ToolPage):
 
         tip = Card()
         tip.lay.addWidget(SectionLabel("打印提示"))
-        tip.lay.addWidget(Hint("双面打印 · 短边翻转 · 缩放 100%\n"
-                               "沿中线对折，左半张往后翻，书脊在左\n"
-                               "先打 1 张验：正面左 = 本册末页，右 = 第 1 页"))
+        self.tip_hint = Hint("")
+        self.tip_hint.setWordWrap(True)
+        tip.lay.addWidget(self.tip_hint)
         self.add_card(tip)
 
         self.stats_card()
@@ -130,6 +132,7 @@ class BookletPage(ToolPage):
         self._timer.timeout.connect(self._preview_now)
         self._cut_changed()          # 默认 A5：裁切线控件直接灰掉，别让人以为它在起作用
         self._punch_changed()        # 打孔默认不开，子控件跟着灰
+        self._refresh_wording()      # 打印提示 / 每册页数说明按当前规格写
 
     def _on_preset(self, i):
         if getattr(self, "_lock", False):
@@ -148,6 +151,7 @@ class BookletPage(ToolPage):
                 self.pages_per_sig.edit.selectAll()
         finally:
             self._lock = False
+        self._refresh_wording()
         self._params_changed()
 
     def _size_changed(self, _i=0):
@@ -157,6 +161,13 @@ class BookletPage(ToolPage):
                 "沿中线切一刀，上半叠放到下半叠上再对折装订（每册用 8 的倍数最省纸）")
         else:
             self.size_hint.setText("A4 一张 = 2 面 A5；对折即成一册")
+        # 换规格后「每册页数」的步长跟着变：A6 一张 A4 装两页，20 面落到 16 才算数，
+        # 所以这里直接把控件吸附过去，别让填的数字和实际分帖对不上
+        step = self._sig_step()
+        n = int(self.pages_per_sig.value())
+        if n % step:
+            self.pages_per_sig.set_value(max(step, int(round(n / float(step))) * step))
+        self._refresh_wording()
         self._cut_changed()
         self._punch_changed()          # 折缝高度跟着 A5/A6 变，提示要重算
 
@@ -218,9 +229,10 @@ class BookletPage(ToolPage):
             return
         self._lock = True
         try:
+            step = self._sig_step()
             n = int(self.pages_per_sig.value())
-            if n % 4:                      # 自动吸附到 4 的倍数
-                n = max(4, int(round(n / 4.0)) * 4)
+            if n % step:                   # 自动吸附到 step 的倍数
+                n = max(step, int(round(n / float(step))) * step)
                 self.pages_per_sig.set_value(n)
             if n == 20:
                 self.preset.set_index(0)
@@ -233,7 +245,39 @@ class BookletPage(ToolPage):
                 self.preset_hint.setText(f"自定义：每册 {n} 面（{n // 4} 张纸）")
         finally:
             self._lock = False
+        self._refresh_wording()
         self._params_changed()
+
+    def _sig_step(self) -> int:
+        """「每册页数」的步长：A5 按 4 面（1 张纸）；A6 一张 A4 装两页，按 8 面（2 张纸）。"""
+        return 8 if self.book_size.index() == 1 else 4
+
+    def _tip_text(self) -> str:
+        """打印提示：A5 是折一次就成书，A6 是整叠切一刀再叠。两者流程完全不同。"""
+        if self.book_size.index() == 1:
+            return ("双面打印 · 短边翻转 · 缩放 100%\n"
+                    "全部打印完、整叠码齐，对着纸边的裁切线一刀横切\n"
+                    "上半叠整叠放到下半叠上（不用挑纸），再整叠沿竖中线对折\n"
+                    "每帖单独装订；要打孔就在对折后对着折缝上的点穿整叠")
+        return ("双面打印 · 短边翻转 · 缩放 100%\n"
+                "沿中线对折，左半张往后翻，书脊在左\n"
+                "先打 1 张验：正面左 = 本册末页，右 = 第 1 页")
+
+    def _refresh_wording(self):
+        """把「这个数到底印成什么样」直接写进提示，别让填的数字和实际分帖对不上。"""
+        if not hasattr(self, "sig_hint"):
+            return
+        a6 = self.book_size.index() == 1
+        n = int(self.pages_per_sig.value())
+        sheets = max(1, n // 4)
+        self.pages_per_sig.set_range(4, 200, self._sig_step())   # ± 按钮也跟着 4/8 走
+        if a6:
+            self.sig_hint.setText(
+                f"8 的倍数；填 {n} = 每册 {sheets} 张纸 → 印 {math.ceil(sheets / 2)} 张 A4"
+                f"（一张 A4 装两页，所以张数要成双）")
+        else:
+            self.sig_hint.setText(f"4 的倍数；填 {n} 就是每册 {sheets} 张纸")
+        self.tip_hint.setText(self._tip_text())
 
     def _params_changed(self):
         n = int(self.start_page.value())
