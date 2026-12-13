@@ -331,6 +331,24 @@ def _a6_from_a5(doc5: fitz.Document, cut_marks: bool = True,
     return out, holes
 
 
+def _pad_blank_pages(src: fitz.Document, offset: int, pad: int) -> fitz.Document:
+    """把 src[offset:] 前后各补 pad 张真空白页（无内容流，place_page 会当成留白跳过）。
+
+    为什么要单独建一份文档而不是在拼版里算偏移：补白页会影响帖数、页序、跨帖配对，
+    让 plan 直接看"补过白的页数"最不容易错；代价是多一次 insert_pdf，可接受。
+    """
+    out = fitz.open()
+    w = src[0].rect.width if len(src) else A4_W
+    h = src[0].rect.height if len(src) else A4_H
+    for _ in range(pad):
+        out.new_page(width=w, height=h)
+    if len(src) > offset:
+        out.insert_pdf(src, from_page=offset, to_page=len(src) - 1)
+    for _ in range(pad):
+        out.new_page(width=w, height=h)
+    return out
+
+
 def impose_booklet(src_path: str, out_path: str, max_sheets: int = 5,
                    binding: str = "left", mirror: bool = False,
                    mode: str = "contain", margin_mm: float = 0.0,
@@ -339,7 +357,8 @@ def impose_booklet(src_path: str, out_path: str, max_sheets: int = 5,
                    progress: ProgressCb = None,
                    cut_marks: bool = True,
                    cut_mark_mm: float = 8.0,
-                   punch: dict | None = None) -> dict:
+                   punch: dict | None = None,
+                   pad_blank: int = 0) -> dict:
     """小册子拼版。
 
     cut_marks / cut_mark_mm 只对 book_size="A6" 有效：中线左右纸边各画一条
@@ -347,8 +366,18 @@ def impose_booklet(src_path: str, out_path: str, max_sheets: int = 5,
 
     punch：打孔标记 {count, edge_mm, dot_mm, foldline, both_sides}，None 或 count<2 不画。
     点画在折缝（竖直中线）上，按每一折的段对称排；默认只画对折后露在外面那一面。
+
+    pad_blank：在"跳过前几页/起始页"之后的那一段前后，各补 pad_blank 张真空白页
+    （整本前后各补一次，不是每帖都补）。
     """
     src = fitz.open(src_path)
+    pad = max(0, int(pad_blank))
+    if pad:
+        offset = skip + (start_page - 1)
+        padded = _pad_blank_pages(src, offset, pad)
+        src.close()
+        src = padded
+        skip, start_page = 0, 1          # 已经截过前段，偏移不能再算一遍
     plan = booklet_plan(len(src), max_sheets, skip, start_page)
     out = fitz.open()
     gutter = 0.0          # A4 横向的一半正好是 A5，中缝不留白
@@ -423,6 +452,7 @@ def impose_booklet(src_path: str, out_path: str, max_sheets: int = 5,
             "cut_mark_mm": cut_mark_mm if book_size == "A6" else 0.0,
             "punch": po if show_punch else None,
             "punch_dots": punch_dots,
+            "pad_blank": pad,
             "margins_mm": _edge_margins(_cells, (("right", "center"), ("left", "center")),
                                         sheet_w, sheet_h, _pw, _ph, margin, True)}
 

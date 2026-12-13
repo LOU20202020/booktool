@@ -51,6 +51,11 @@ class BookletPage(ToolPage):
         self.add_row(basic.lay, "从第几页开始", self.start_page)
         self.start_hint = Hint("从第 1 页开始；点预览下方「看原稿」可以翻着选")
         basic.lay.addWidget(self.start_hint)
+        self.pad = QCheckBox("前后各加 2 页空白")
+        self.pad.setToolTip("成书开头两页、最后两页留白（题词 / 环衬 / 防透印）；整本前后各补一次")
+        self.pad.stateChanged.connect(lambda _=0: self._params_changed())
+        basic.lay.addWidget(self.pad)
+        basic.lay.addWidget(Hint("补的空白页不印任何东西；想更薄就另存一份不带这两页 PDF。"))
         self.binding = ChipGroup(["左边装订", "右边装订"])
         self.binding.changed.connect(lambda _=0: self._params_changed())
         basic.lay.addWidget(self.binding)
@@ -178,7 +183,7 @@ class BookletPage(ToolPage):
         return {"每册页数": self.pages_per_sig, "起始页": self.start_page,
                 "装订": self.binding, "成书": self.book_size,
                 "缩放": self.mode, "页边距": self.margin, "镜像": self.mirror,
-                "裁切线": self.cut_len,
+                "裁切线": self.cut_len, "空白页": self.pad,
                 "打孔": self.punch, "孔数": self.punch_n, "孔位离切口": self.punch_edge,
                 "点大小": self.punch_dot, "折缝虚线": self.punch_foldline}
 
@@ -246,19 +251,28 @@ class BookletPage(ToolPage):
             return
         self._update_scale_hint(n)
         per_sig = max(1, int(self.pages_per_sig.value()) // 4)
-        plan = pdfops.booklet_plan(n, per_sig, max(0, int(self.start_page.value()) - 1), 1)
+        skip = max(0, int(self.start_page.value()) - 1)
+        # 补白页要算进页数：册数/张数/空白全都会变，预览和统计必须一致
+        total = max(0, n - skip) + 2 * self._pad_count()
+        plan = pdfops.booklet_plan(total, per_sig)
         sheets = sum(len(p["sheets"]) for p in plan)
         blanks = sum(1 for p in plan for s in p["sheets"]
                      for x in s if x is None or x > p["count"])
         shown_sheets = math.ceil(sheets / 2) if self.book_size.index() == 1 else sheets
         self.set_stats(len(plan), shown_sheets, blanks)
+        pad = self._pad_count()
         if plan:
             self.stat_hint.setText(
                 f"每帖页数：{' / '.join(str(p['count']) for p in plan[:6])}"
                 + (" …" if len(plan) > 6 else "")
+                + (f"　含前后各 {pad} 页补白" if pad else "")
                 + f"　预计 {max(1, sheets * 0.02):.1f} 秒")
         else:
             self.stat_hint.setText("没有可排的页面")
+
+    def _pad_count(self) -> int:
+        """前后各补几页空白（勾上就是 2）。"""
+        return 2 if getattr(self, "pad", None) is not None and self.pad.isChecked() else 0
 
     def refresh_preview(self):
         """切回本页、或文件被别人换掉时也要重画。"""
@@ -379,7 +393,7 @@ class BookletPage(ToolPage):
                     skip=max(0, int(self.start_page.value()) - 1),
                     book_size="A6" if self.book_size.index() == 1 else "A5",
                     cut_marks=cut > 0, cut_mark_mm=cut,
-                    punch=punch)
+                    punch=punch, pad_blank=self._pad_count())
 
     def run_batch(self):
         from PySide6.QtWidgets import QMessageBox
@@ -444,6 +458,7 @@ class BookletPage(ToolPage):
             f"{'A6 双份' if st.get('size') == 'A6' else ''} / 空白 {st['blanks']} 页".replace("  /", "/")
             + (f" · 裁切线 {st['cut_mark_mm']:g}mm/边" if st.get("cut_marks") else "")
             + (f" · 打孔 {st['punch']['count']} 点" if st.get("punch") else "")
+            + (f" · 前后各 {st['pad_blank']} 页空白" if st.get("pad_blank") else "")
             + margin_note(st, self.margin.value()))
         self.main.offer_open(self.out_path)
 

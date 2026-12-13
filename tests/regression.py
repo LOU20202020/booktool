@@ -133,6 +133,14 @@ def main() -> int:
     def centers(rects) -> list:
         return sorted(r.y0 + r.height / 2 for r in rects)
 
+    def try_booklet(srcp, outp, **kw) -> str:
+        """跑一次拼版，返回错误串（空串 = 成功）。"""
+        try:
+            pdfops.impose_booklet(srcp, outp, **kw)
+            return ""
+        except Exception as e:                      # noqa: BLE001
+            return f"{type(e).__name__}: {e}"
+
     pk = dict(count=5, edge_mm=15, dot_mm=0.8)
     outpk = os.path.join(TMP, "b_punch.pdf")
     stp = pdfops.impose_booklet(src16, outpk, max_sheets=5, punch=pk)
@@ -166,6 +174,35 @@ def main() -> int:
           str([round(v, 1) for v in up]))
     check("A6 选了双面就两面都有点", len(dots(outpk6, 1)) == 10, str(len(dots(outpk6, 1))))
 
+    # ---------------- 前后各加 2 页空白 ----------------
+    src12 = make_pdf("s12.pdf", 12)
+    outpd = os.path.join(TMP, "b_pad.pdf")
+    stpd = pdfops.impose_booklet(src12, outpd, max_sheets=5, pad_blank=2)
+    check("补白：12 页 + 前后各 2 = 16 面 → 4 张纸", stpd["sheets"] == 4, str(stpd["sheets"]))
+    check("补白统计回传", stpd["pad_blank"] == 2, str(stpd["pad_blank"]))
+    nums_pd = set()
+    for i in range(8):
+        nums_pd |= set(nums(outpd, i))
+    check("补白不影响原稿页序", nums_pd == set(range(1, 13)), str(sorted(nums_pd)))
+    check("第一张纸正反面都是空白（开头两页补白）",
+          nums(outpd, 0) == [] and nums(outpd, 1) == [], f"{nums(outpd, 0)} / {nums(outpd, 1)}")
+    blank_cells = sum(2 - len(nums(outpd, i)) for i in range(8))
+    check("补白：16 面里正好 4 格空白（前后各 2）", blank_cells == 4, str(blank_cells))
+
+    stpd2 = pdfops.impose_booklet(src12, os.path.join(TMP, "b_pad_skip.pdf"), max_sheets=5,
+                                  skip=2, pad_blank=2)
+    got2 = set()
+    for i in range(8):
+        got2 |= set(nums(os.path.join(TMP, "b_pad_skip.pdf"), i))
+    check("起始页 + 补白：从第 3 页起，页序 3..12", got2 == set(range(3, 13)), str(sorted(got2)))
+    check("起始页 + 补白：10 页 + 4 补白 → 补到 16 面",
+          stpd2["sheets"] == 4, str(stpd2["sheets"]))
+
+    err = try_booklet(src12, os.path.join(TMP, "b_pad_a6.pdf"), book_size="A6", pad_blank=2)
+    check("A6 也能带补白页", not err, err)
+    check("不勾补白就不变", pdfops.impose_booklet(
+        src12, os.path.join(TMP, "b_nopad.pdf"), max_sheets=5)["sheets"] == 3, "12 页应 3 张")
+
     # ---------------- 整页空白（没有内容流）----------------
     # 真书稿里章前页、凑印张的空白页就是这种：show_pdf_page 抛
     # "nothing to show - source page empty"，一个空白页就能让整本拼不出来
@@ -179,13 +216,6 @@ def main() -> int:
     db.close()
     with fitz.open(srcbl) as d:
         check("样张第 4 页确实没有内容流", d[3].get_contents() == [], "样张不是真空白页")
-
-    def try_booklet(srcp, outp, **kw) -> str:
-        try:
-            pdfops.impose_booklet(srcp, outp, **kw)
-            return ""
-        except Exception as e:                      # noqa: BLE001
-            return f"{type(e).__name__}: {e}"
 
     err = try_booklet(srcbl, os.path.join(TMP, "b_blank.pdf"), max_sheets=5)
     check("空白页不让小册子拼版失败（A5）", not err, err)
