@@ -292,15 +292,20 @@ def _punch_opts(punch: dict | None) -> dict:
             "both_sides": bool(p.get("both_sides", False))}
 
 
-def _a6_from_a5(doc5: fitz.Document, cut_marks: bool = True,
-                cut_mark_mm: float = 8.0, punch: dict | None = None) -> tuple[fitz.Document, int]:
-    """把 A5 小册子的每一面两两上下拼成 A4（A6 成书）。
+def _a6_from_a5(doc5: fitz.Document, sig_sheets: Sequence[int] | None = None,
+                cut_marks: bool = True, cut_mark_mm: float = 8.0,
+                punch: dict | None = None) -> tuple[fitz.Document, int]:
+    """把 A5 小册子的每一面重排成 A4 竖版（A6 成书，一张纸出两页）。
 
-    配对规则：正面与正面同张（0,2），背面与背面同张（1,3）。
-    这样沿中线横切后，上/下两张各自"正面-背面"仍然对得上。
+    配对规则（关键）：**每一帖内部，前半叠放上半、后半叠放下半**。
+      上半 = 第 1..M 张（M = ceil(帖张数 / 2)），下半 = 第 M+1..N 张。
+    这样沿中线切一刀后，上半叠正好是 1..M 张、下半叠是 M+1..N 张，
+    两叠各自已经是有序的，叠齐直接套在一起就能装订——不用交叉挑纸。
+    （旧实现是相邻两张配一张 A4，切开后上半叠成了 1、3、5… 张，得逐张归位，等于没法用。）
 
-    cut_marks：中线左右纸边各画一条 cut_mark_mm 长的裁切线（默认 8mm）。
-    punch：打孔参数；折缝在 A4 竖版的正中，一张纸裁成两本，上下各一组孔。
+    sig_sheets：每一帖的张数，配对只在帖内进行；不传就当成一整帖。
+    cut_marks / cut_mark_mm：中线左右纸边各一条裁切线。
+    punch：打孔参数，上下两半各自一组孔。
 
     返回 (文档, 画了几个孔)。
     """
@@ -310,24 +315,32 @@ def _a6_from_a5(doc5: fitz.Document, cut_marks: bool = True,
     po = _punch_opts(punch)
     show_punch = po["count"] >= 2
     holes = 0
-    for k in range(0, n, 4):
-        for side in (0, 1):                       # 0=正面页, 1=背面页
-            page = out.new_page(width=A4_W, height=A4_H)
-            for j, idx in enumerate((k + side, k + side + 2)):
-                if idx >= n:
-                    continue
-                cell = fitz.Rect(0, j * half_h, A4_W, (j + 1) * half_h)
-                # 走 place_page：整面全空白时 A5 那张纸自己没有内容流，
-                # 直接 show_pdf_page 同样会抛 source page empty
-                place_page(page, doc5, idx, cell, mode="contain")
-            if cut_marks:
-                draw_cut_mark(page, half_h, cut_mark_mm * MM)
-            # 打孔标记只画外侧那面（side=0 才是对折后露在外面的封面/封底），
-            # 背面画了会被折进里面看不见，白费墨
-            if show_punch and (side == 0 or po["both_sides"]):
-                holes += draw_punch_marks(page, A4_W / 2, punch_segments(A4_H, "A6"),
-                                          po["count"], po["edge_mm"] * MM, po["dot_mm"] * MM,
-                                          fold_line=po["foldline"])
+    groups = list(sig_sheets) if sig_sheets else [max(1, n // 2)]
+    base = 0                                   # 当前帖在 doc5 里的起始页（每张纸占 2 页）
+    for sheets in groups:
+        m = (sheets + 1) // 2                  # 上半叠拿 ceil，单数张时下半少一张
+        for i in range(m):
+            for side in (0, 1):                # 0=正面页, 1=背面页；一张纸两面连着出
+                page = out.new_page(width=A4_W, height=A4_H)
+                for j, off in enumerate((i, i + m)):
+                    if off >= sheets:
+                        continue               # 单数张：下半那格留白
+                    idx = base + 2 * off + side
+                    if idx >= n:
+                        continue
+                    cell = fitz.Rect(0, j * half_h, A4_W, (j + 1) * half_h)
+                    # 走 place_page：整面全空白时 A5 那张纸自己没有内容流，
+                    # 直接 show_pdf_page 同样会抛 source page empty
+                    place_page(page, doc5, idx, cell, mode="contain")
+                if cut_marks:
+                    draw_cut_mark(page, half_h, cut_mark_mm * MM)
+                # 打孔标记只画外侧那面（side=0 才是对折后露在外面的封面/封底），
+                # 背面画了会被折进里面看不见，白费墨
+                if show_punch and (side == 0 or po["both_sides"]):
+                    holes += draw_punch_marks(page, A4_W / 2, punch_segments(A4_H, "A6"),
+                                              po["count"], po["edge_mm"] * MM,
+                                              po["dot_mm"] * MM, fold_line=po["foldline"])
+        base += 2 * sheets
     return out, holes
 
 
@@ -378,6 +391,10 @@ def impose_booklet(src_path: str, out_path: str, max_sheets: int = 5,
         src.close()
         src = padded
         skip, start_page = 0, 1          # 已经截过前段，偏移不能再算一遍
+    # A6 一张 A4 要装两页（上半前半叠、下半后半叠），帖内张数得成双，
+    # 单数会白掉半张纸，所以按偶数张分帖
+    if book_size == "A6":
+        max_sheets = max(2, int(max_sheets) // 2 * 2)
     plan = booklet_plan(len(src), max_sheets, skip, start_page)
     out = fitz.open()
     gutter = 0.0          # A4 横向的一半正好是 A5，中缝不留白
@@ -433,7 +450,8 @@ def impose_booklet(src_path: str, out_path: str, max_sheets: int = 5,
                 progress(done, total)
     sheets_total = sum(len(p["sheets"]) for p in plan)
     if book_size == "A6":
-        final, punch_dots = _a6_from_a5(out, cut_marks=cut_marks, cut_mark_mm=cut_mark_mm,
+        final, punch_dots = _a6_from_a5(out, [len(p["sheets"]) for p in plan],
+                                        cut_marks=cut_marks, cut_mark_mm=cut_mark_mm,
                                         punch=punch)
         out.close()
         out = final

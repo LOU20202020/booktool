@@ -152,7 +152,9 @@ class BookletPage(ToolPage):
 
     def _size_changed(self, _i=0):
         if self.book_size.index() == 1:
-            self.size_hint.setText("A4 一张出 2 份 A6：先对折、再沿中线横切，两张各自装订")
+            self.size_hint.setText(
+                "A4 一张 = 两页 A6 内页：上半放前半叠、下半放后半叠；"
+                "沿中线切一刀，上半叠放到下半叠上再对折装订（每册用 8 的倍数最省纸）")
         else:
             self.size_hint.setText("A4 一张 = 2 面 A5；对折即成一册")
         self._cut_changed()
@@ -241,6 +243,13 @@ class BookletPage(ToolPage):
         self._update_stats()
         self._timer.start(420)
 
+    def _sheets_per_sig(self) -> int:
+        """每帖几张纸。A6 一张 A4 要装两页，帖内张数得成双（否则白掉半张）。"""
+        n = max(1, int(self.pages_per_sig.value()) // 4)
+        if self.book_size.index() == 1:
+            n = max(2, n // 2 * 2)
+        return n
+
     def _update_stats(self):
         if not self.file.path:
             return
@@ -250,7 +259,7 @@ class BookletPage(ToolPage):
         except Exception:
             return
         self._update_scale_hint(n)
-        per_sig = max(1, int(self.pages_per_sig.value()) // 4)
+        per_sig = self._sheets_per_sig()
         skip = max(0, int(self.start_page.value()) - 1)
         # 补白页要算进页数：册数/张数/空白全都会变，预览和统计必须一致
         total = max(0, n - skip) + 2 * self._pad_count()
@@ -258,13 +267,19 @@ class BookletPage(ToolPage):
         sheets = sum(len(p["sheets"]) for p in plan)
         blanks = sum(1 for p in plan for s in p["sheets"]
                      for x in s if x is None or x > p["count"])
-        shown_sheets = math.ceil(sheets / 2) if self.book_size.index() == 1 else sheets
+        # A6：一张 A4 装两页，总张数还要凑成双（多出来的半张是白的）
+        shown_sheets = (math.ceil(sheets / 2) if self.book_size.index() == 1 else sheets)
         self.set_stats(len(plan), shown_sheets, blanks)
         pad = self._pad_count()
+        asked = max(1, int(self.pages_per_sig.value()) // 4)
+        snap = ""
+        if self.book_size.index() == 1 and asked % 2:
+            snap = f"（A6 要把张数凑成双：{asked} 张 → {per_sig} 张）"
         if plan:
             self.stat_hint.setText(
                 f"每帖页数：{' / '.join(str(p['count']) for p in plan[:6])}"
                 + (" …" if len(plan) > 6 else "")
+                + snap
                 + (f"　含前后各 {pad} 页补白" if pad else "")
                 + f"　预计 {max(1, sheets * 0.02):.1f} 秒")
         else:
@@ -338,7 +353,7 @@ class BookletPage(ToolPage):
             self._last_fold = not is_a6
             self.thumbs.load(out, limit=12, dpi=20)
             self.preview_caption.setText(
-                ("第 1 张纸 · 正面（上下各一份 A6，沿中线横切"
+                ("第 1 张纸 · 正面（上＝前半叠第 1 张，下＝后半叠第 1 张，沿中线横切"
                  + (f"，裁切标记 {self.cut_len.value():g}mm）" if self.cut_len.value() > 0 else "）"))
                 if is_a6
                 else "第 1 张纸 · 正面（左侧 = 本册末页）")
@@ -385,7 +400,7 @@ class BookletPage(ToolPage):
                          edge_mm=self.punch_edge.value(),
                          dot_mm=self.punch_dot.value(),
                          foldline=self.punch_foldline.isChecked())
-        return dict(max_sheets=max(1, int(self.pages_per_sig.value()) // 4),
+        return dict(max_sheets=self._sheets_per_sig(),
                     binding="left" if self.binding.index() == 0 else "right",
                     mirror=self.mirror.isChecked(),
                     mode=["contain", "cover", "stretch"][self.mode.currentIndex()],
@@ -455,7 +470,7 @@ class BookletPage(ToolPage):
         self.preview_caption.setText("第 1 张纸 · 正面")
         self.main.set_status(
             f"完成：{st['signatures']} 帖 / {st['sheets']} 张 "
-            f"{'A6 双份' if st.get('size') == 'A6' else ''} / 空白 {st['blanks']} 页".replace("  /", "/")
+            f"{'A6 对半拼' if st.get('size') == 'A6' else ''} / 空白 {st['blanks']} 页".replace("  /", "/")
             + (f" · 裁切线 {st['cut_mark_mm']:g}mm/边" if st.get("cut_marks") else "")
             + (f" · 打孔 {st['punch']['count']} 点" if st.get("punch") else "")
             + (f" · 前后各 {st['pad_blank']} 页空白" if st.get("pad_blank") else "")

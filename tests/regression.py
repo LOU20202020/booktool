@@ -91,8 +91,19 @@ def main() -> int:
     with fitz.open(out6) as d:
         n6 = len(d)
     check("A6 面数=4（张数减半）", n6 == 4, f"got {n6}")
-    check("A6 正面 = 16,1,14,3", set(nums(out6, 0)) == {16, 1, 14, 3}, str(nums(out6, 0)))
-    check("A6 背面 = 2,15,4,13", set(nums(out6, 1)) == {2, 15, 4, 13}, str(nums(out6, 1)))
+    check("A6 正面 = 16,1 | 12,5（上半第 1 张、下半第 3 张）",
+          set(nums(out6, 0)) == {16, 1, 12, 5}, str(nums(out6, 0)))
+    check("A6 背面 = 2,15 | 6,11",
+          set(nums(out6, 1)) == {2, 15, 6, 11}, str(nums(out6, 1)))
+    check("A6 第 2 张纸 = 14,3 | 10,7（上半第 2 张、下半第 4 张）",
+          set(nums(out6, 2)) == {14, 3, 10, 7}, str(nums(out6, 2)))
+    check("A6 后半叠装订面 = 4,13 | 8,9",
+          set(nums(out6, 3)) == {4, 13, 8, 9}, str(nums(out6, 3)))
+    # 帖内对半分：4 张纸 → 上半 1、2 张，下半 3、4 张。切一刀后两叠各自有序，
+    # 叠齐即装订；旧实现是 1、3 在上 / 2、4 在下，得交叉挑纸
+    check("A6 配对是帖内对半分（不是相邻两张）",
+          set(nums(out6, 0)) == {16, 1} | {12, 5} and set(nums(out6, 2)) == {14, 3} | {10, 7},
+          "上下两半的纸序不对")
 
     # ---------------- A6 裁切线 ----------------
     def cut_segments(path: str, page: int = 0) -> list:
