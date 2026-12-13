@@ -79,7 +79,7 @@ class BookletPage(ToolPage):
         self.mode.currentIndexChanged.connect(lambda _=0: self._params_changed())
         self.add_row(adv_lay, "页面缩放", self.mode)
         self.margin = Stepper(0, 0, 30, 0.5, "mm", 1)
-        self.margin.valueChanged.connect(lambda _=0: self._params_changed())
+        self.margin.valueChanged.connect(lambda _=0: self._punch_changed())  # 边距变了打孔提示要跟着变
         self.add_row(adv_lay, "页边距", self.margin)
         self.skip = Stepper(0, 0, 999, 1, "页")
         self.skip.valueChanged.connect(lambda _=0: self._params_changed())
@@ -87,6 +87,28 @@ class BookletPage(ToolPage):
         self.mirror = QCheckBox("整体镜像（印出来左右反了才勾）")
         self.mirror.stateChanged.connect(lambda _=0: self._params_changed())
         adv_lay.addWidget(self.mirror)
+
+        pch = self.add_collapsible("打孔", "书脊折缝上的孔位小点 · 缝线 / 线圈装订")
+        self.punch_box = self.last_collapsible
+        self.punch = QCheckBox("沿书脊折缝点孔位")
+        self.punch.stateChanged.connect(lambda _=0: self._punch_changed())
+        pch.addWidget(self.punch)
+        self.punch_n = Stepper(5, 2, 9, 1, "个")
+        self.punch_n.valueChanged.connect(lambda _=0: self._punch_changed())
+        self.add_row(pch, "孔数", self.punch_n)
+        self.punch_edge = Stepper(15, 5, 60, 1, "mm")
+        self.punch_edge.valueChanged.connect(lambda _=0: self._punch_changed())
+        self.add_row(pch, "首末孔离切口", self.punch_edge)
+        self.punch_dot = Stepper(0.8, 0.4, 3, 0.2, "mm", 1)
+        self.punch_dot.valueChanged.connect(lambda _=0: self._punch_changed())
+        self.add_row(pch, "点大小", self.punch_dot)
+        self.punch_foldline = QCheckBox("整条折缝淡虚线（会压在书脊上）")
+        self.punch_foldline.stateChanged.connect(lambda _=0: self._params_changed())
+        pch.addWidget(self.punch_foldline)
+        self.punch_hint = Hint("")
+        self.punch_hint.setWordWrap(True)
+        pch.addWidget(self.punch_hint)
+
         tip = Card()
         tip.lay.addWidget(SectionLabel("打印提示"))
         tip.lay.addWidget(Hint("双面打印 · 短边翻转 · 缩放 100%\n"
@@ -102,6 +124,7 @@ class BookletPage(ToolPage):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._preview_now)
         self._cut_changed()          # 默认 A5：裁切线控件直接灰掉，别让人以为它在起作用
+        self._punch_changed()        # 打孔默认不开，子控件跟着灰
 
     def _on_preset(self, i):
         if getattr(self, "_lock", False):
@@ -128,6 +151,7 @@ class BookletPage(ToolPage):
         else:
             self.size_hint.setText("A4 一张 = 2 面 A5；对折即成一册")
         self._cut_changed()
+        self._punch_changed()          # 折缝高度跟着 A5/A6 变，提示要重算
 
     def _cut_changed(self):
         """裁切线只对 A6 有意义：A5 是对折成书，切一刀反而把成品切坏。
@@ -154,7 +178,33 @@ class BookletPage(ToolPage):
         return {"每册页数": self.pages_per_sig, "起始页": self.start_page,
                 "装订": self.binding, "成书": self.book_size,
                 "缩放": self.mode, "页边距": self.margin, "镜像": self.mirror,
-                "裁切线": self.cut_len}
+                "裁切线": self.cut_len,
+                "打孔": self.punch, "孔数": self.punch_n, "孔位离切口": self.punch_edge,
+                "点大小": self.punch_dot, "折缝虚线": self.punch_foldline}
+
+    def _punch_changed(self):
+        """打孔标记的开关与参数：关掉时子控件全灰，别让人以为改了有用。"""
+        if not hasattr(self, "punch"):
+            return
+        on = self.punch.isChecked()
+        if on and not self.punch_box._open:
+            self.punch_box.toggle()      # 勾上就把这一组摊开，参数别藏在折叠板里
+        for w in (self.punch_n, self.punch_edge, self.punch_dot, self.punch_foldline):
+            w.setEnabled(on)
+        if not on:
+            self.punch_hint.setText("勾上就在折缝上点几个小点，打孔时锥子对着点走；不勾什么都不画。")
+        else:
+            n = int(self.punch_n.value())
+            edge = self.punch_edge.value()
+            a6 = self.book_size.index() == 1
+            span = "148.5" if a6 else "210"
+            warn = ("　⚠ 页边距是 0：原稿自己没留内边距的话，点会贴着正文，"
+                    "建议把上面「页边距」调到 2mm 以上。") if self.margin.value() < 0.5 else ""
+            self.punch_hint.setText(
+                f"每本 {n} 个点，首末离上下切口 {edge:g}mm、中间等分"
+                f"（{'A6' if a6 else 'A5'} 折缝高 {span}mm）；"
+                "只画在对折后露在外面的封面/封底那面，叠齐后锥子一次穿过整叠。" + warn)
+        self._params_changed()
 
     def _sig_changed(self, _v=0):
         if getattr(self, "_lock", False):
@@ -315,6 +365,12 @@ class BookletPage(ToolPage):
 
     def _params(self) -> dict:
         cut = self.cut_len.value()
+        punch = None
+        if self.punch.isChecked():
+            punch = dict(count=int(self.punch_n.value()),
+                         edge_mm=self.punch_edge.value(),
+                         dot_mm=self.punch_dot.value(),
+                         foldline=self.punch_foldline.isChecked())
         return dict(max_sheets=max(1, int(self.pages_per_sig.value()) // 4),
                     binding="left" if self.binding.index() == 0 else "right",
                     mirror=self.mirror.isChecked(),
@@ -322,7 +378,8 @@ class BookletPage(ToolPage):
                     margin_mm=self.margin.value(),
                     skip=max(0, int(self.start_page.value()) - 1),
                     book_size="A6" if self.book_size.index() == 1 else "A5",
-                    cut_marks=cut > 0, cut_mark_mm=cut)
+                    cut_marks=cut > 0, cut_mark_mm=cut,
+                    punch=punch)
 
     def run_batch(self):
         from PySide6.QtWidgets import QMessageBox
@@ -386,6 +443,7 @@ class BookletPage(ToolPage):
             f"完成：{st['signatures']} 帖 / {st['sheets']} 张 "
             f"{'A6 双份' if st.get('size') == 'A6' else ''} / 空白 {st['blanks']} 页".replace("  /", "/")
             + (f" · 裁切线 {st['cut_mark_mm']:g}mm/边" if st.get("cut_marks") else "")
+            + (f" · 打孔 {st['punch']['count']} 点" if st.get("punch") else "")
             + margin_note(st, self.margin.value()))
         self.main.offer_open(self.out_path)
 

@@ -122,6 +122,50 @@ def main() -> int:
     check("裁切线长度可调（15mm）", abs(long_seg - 15 * pdfops.MM) < 0.4, f"{long_seg:.1f}pt")
     check("A5 小册子不长裁切线", len(cut_segments(out)) == 0, str(cut_segments(out)))
 
+    # ---------------- 打孔标记（书脊折缝）----------------
+    def dots(path: str, page: int = 0, dot_mm: float = 0.8) -> list:
+        """折缝上的实心小点：外框接近正方形、边长 ≈ 点径。"""
+        side = dot_mm * pdfops.MM
+        with fitz.open(path) as d:
+            return [dr["rect"] for dr in d[page].get_drawings()
+                    if abs(dr["rect"].width - side) < 0.4 and abs(dr["rect"].height - side) < 0.4]
+
+    def centers(rects) -> list:
+        return sorted(r.y0 + r.height / 2 for r in rects)
+
+    pk = dict(count=5, edge_mm=15, dot_mm=0.8)
+    outpk = os.path.join(TMP, "b_punch.pdf")
+    stp = pdfops.impose_booklet(src16, outpk, max_sheets=5, punch=pk)
+    dp = dots(outpk)
+    check("A5 打孔 = 5 个点", len(dp) == 5, f"got {len(dp)}")
+    check("打孔统计跟着走（4 张纸 × 5）", stp["punch_dots"] == 20, str(stp["punch_dots"]))
+    with fitz.open(outpk) as d:
+        W, H = d[0].rect.width, d[0].rect.height
+    check("点都在折缝上", all(abs(r.x0 + r.width / 2 - W / 2) < 0.6 for r in dp),
+          str([round(r.x0 + r.width / 2, 1) for r in dp]))
+    ys = centers(dp)
+    check("首末孔离上下切口 15mm",
+          abs(ys[0] - 15 * pdfops.MM) < 0.5 and abs(ys[-1] - (H - 15 * pdfops.MM)) < 0.5,
+          f"{ys[0]:.1f} / {ys[-1]:.1f}")
+    gaps = [b - a for a, b in zip(ys, ys[1:])]
+    check("中间孔等分", max(gaps) - min(gaps) < 0.5, str([round(g, 1) for g in gaps]))
+    check("默认只画外面那面（背面 0 个点）", len(dots(outpk, 1)) == 0, str(len(dots(outpk, 1))))
+    check("不勾打孔就一个点都没有", len(dots(out)) == 0, f"got {len(dots(out))}")
+
+    outpk6 = os.path.join(TMP, "b_punch_a6.pdf")
+    pdfops.impose_booklet(src16, outpk6, max_sheets=5, book_size="A6",
+                          punch=dict(pk, both_sides=True))
+    d6 = dots(outpk6)
+    check("A6 一张纸两本 = 10 个点", len(d6) == 10, f"got {len(d6)}")
+    with fitz.open(outpk6) as d:
+        H6 = d[0].rect.height
+    up = [y for y in centers(d6) if y < H6 / 2]
+    check("A6 上半本的 5 个点上下对称",
+          len(up) == 5 and abs((up[0] - 15 * pdfops.MM)
+                               - (H6 / 2 - 15 * pdfops.MM - up[-1])) < 0.5,
+          str([round(v, 1) for v in up]))
+    check("A6 选了双面就两面都有点", len(dots(outpk6, 1)) == 10, str(len(dots(outpk6, 1))))
+
     # ---------------- 整页空白（没有内容流）----------------
     # 真书稿里章前页、凑印张的空白页就是这种：show_pdf_page 抛
     # "nothing to show - source page empty"，一个空白页就能让整本拼不出来

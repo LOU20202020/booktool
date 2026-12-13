@@ -125,6 +125,7 @@ class ToolPage(QWidget):
     def add_collapsible(self, title: str, summary: str = "") -> QVBoxLayout:
         c = Collapsible(title, summary)
         self.add_card(c)
+        self.last_collapsible = c      # 需要程序化展开/收起时用（比如勾上开关就摊开）
         return c.body_lay
 
     def add_row(self, parent_lay, label: str, widget: QWidget):
