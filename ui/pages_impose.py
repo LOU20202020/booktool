@@ -61,6 +61,12 @@ class BookletPage(ToolPage):
         basic.lay.addWidget(self.book_size)
         self.size_hint = Hint("A4 一张 = 2 面 A5；对折即成一册")
         basic.lay.addWidget(self.size_hint)
+        self.cut_len = Stepper(8, 0, 30, 1, "mm")
+        self.cut_len.valueChanged.connect(lambda _=0: self._cut_changed())
+        self.add_row(basic.lay, "A6 裁切线", self.cut_len)
+        self.cut_hint = Hint("")
+        self.cut_hint.setWordWrap(True)
+        basic.lay.addWidget(self.cut_hint)
         self.scale_hint = Hint("")
         self.scale_hint.setWordWrap(True)
         basic.lay.addWidget(self.scale_hint)
@@ -95,6 +101,7 @@ class BookletPage(ToolPage):
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._preview_now)
+        self._cut_changed()          # 默认 A5：裁切线控件直接灰掉，别让人以为它在起作用
 
     def _on_preset(self, i):
         if getattr(self, "_lock", False):
@@ -120,12 +127,34 @@ class BookletPage(ToolPage):
             self.size_hint.setText("A4 一张出 2 份 A6：先对折、再沿中线横切，两张各自装订")
         else:
             self.size_hint.setText("A4 一张 = 2 面 A5；对折即成一册")
+        self._cut_changed()
+
+    def _cut_changed(self):
+        """裁切线只对 A6 有意义：A5 是对折成书，切一刀反而把成品切坏。
+
+        所以 A5 时把控件灰掉（而不是藏起来）——用户看得见它为什么不可用。
+        """
+        if not hasattr(self, "cut_len"):
+            return
+        a6 = self.book_size.index() == 1
+        n = self.cut_len.value()
+        self.cut_len.setEnabled(a6)
+        self.cut_hint.setEnabled(a6)
+        if not a6:
+            self.cut_hint.setText("A5 对折成书，不用裁，这里不起作用。")
+        elif n <= 0:
+            self.cut_hint.setText("填 0 = 不画裁切线，只保留中缝对折。")
+        else:
+            self.cut_hint.setText(
+                f"横切中线左右纸边各画一条 {n:g}mm 短线，刀对着它切；"
+                "线只在纸边，不穿画面。正反面都画。")
         self._params_changed()
 
     def setting_widgets(self):
         return {"每册页数": self.pages_per_sig, "起始页": self.start_page,
                 "装订": self.binding, "成书": self.book_size,
-                "缩放": self.mode, "页边距": self.margin, "镜像": self.mirror}
+                "缩放": self.mode, "页边距": self.margin, "镜像": self.mirror,
+                "裁切线": self.cut_len}
 
     def _sig_changed(self, _v=0):
         if getattr(self, "_lock", False):
@@ -238,17 +267,16 @@ class BookletPage(ToolPage):
                 return
             out = os.path.join(TMP, "preview_booklet.pdf")
             is_a6 = self.book_size.index() == 1
-            pdfops.impose_booklet(path, out, max(1, int(self.pages_per_sig.value()) // 4),
-                                  "left" if self.binding.index() == 0 else "right",
-                                  self.mirror.isChecked(), ["contain", "cover", "stretch"][self.mode.currentIndex()],
-                                  self.margin.value(), max(0, int(self.start_page.value()) - 1),
-                                  book_size="A6" if is_a6 else "A5")
+            # 预览与正式输出走同一份参数，避免"预览没线、印出来有线"
+            pdfops.impose_booklet(path, out, **self._params())
             self.preview.show_pdf(out, 0, fold=not is_a6)
             self._last_preview = out
             self._last_fold = not is_a6
             self.thumbs.load(out, limit=12, dpi=20)
             self.preview_caption.setText(
-                "第 1 张纸 · 正面（上下各一份 A6，沿中线横切）" if is_a6
+                ("第 1 张纸 · 正面（上下各一份 A6，沿中线横切"
+                 + (f"，裁切标记 {self.cut_len.value():g}mm）" if self.cut_len.value() > 0 else "）"))
+                if is_a6
                 else "第 1 张纸 · 正面（左侧 = 本册末页）")
         except Exception as e:
             self.status(f"预览失败：{e}")
@@ -271,13 +299,7 @@ class BookletPage(ToolPage):
             return
         src = self.file.path
         out = self.main.out_path_for(src, "-小册子.pdf")
-        args = dict(max_sheets=max(1, int(self.pages_per_sig.value()) // 4),
-                    binding="left" if self.binding.index() == 0 else "right",
-                    mirror=self.mirror.isChecked(),
-                    mode=["contain", "cover", "stretch"][self.mode.currentIndex()],
-                    margin_mm=self.margin.value(),
-                    skip=max(0, int(self.start_page.value()) - 1),
-                    book_size="A6" if self.book_size.index() == 1 else "A5")
+        args = self._params()
         self.main.busy(True)
         self.status("正在拼版…")
 
@@ -292,13 +314,15 @@ class BookletPage(ToolPage):
                on_fail=self.main.fail)
 
     def _params(self) -> dict:
+        cut = self.cut_len.value()
         return dict(max_sheets=max(1, int(self.pages_per_sig.value()) // 4),
                     binding="left" if self.binding.index() == 0 else "right",
                     mirror=self.mirror.isChecked(),
                     mode=["contain", "cover", "stretch"][self.mode.currentIndex()],
                     margin_mm=self.margin.value(),
                     skip=max(0, int(self.start_page.value()) - 1),
-                    book_size="A6" if self.book_size.index() == 1 else "A5")
+                    book_size="A6" if self.book_size.index() == 1 else "A5",
+                    cut_marks=cut > 0, cut_mark_mm=cut)
 
     def run_batch(self):
         from PySide6.QtWidgets import QMessageBox
@@ -361,6 +385,7 @@ class BookletPage(ToolPage):
         self.main.set_status(
             f"完成：{st['signatures']} 帖 / {st['sheets']} 张 "
             f"{'A6 双份' if st.get('size') == 'A6' else ''} / 空白 {st['blanks']} 页".replace("  /", "/")
+            + (f" · 裁切线 {st['cut_mark_mm']:g}mm/边" if st.get("cut_marks") else "")
             + margin_note(st, self.margin.value()))
         self.main.offer_open(self.out_path)
 

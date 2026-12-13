@@ -94,6 +94,34 @@ def main() -> int:
     check("A6 正面 = 16,1,14,3", set(nums(out6, 0)) == {16, 1, 14, 3}, str(nums(out6, 0)))
     check("A6 背面 = 2,15,4,13", set(nums(out6, 1)) == {2, 15, 4, 13}, str(nums(out6, 1)))
 
+    # ---------------- A6 裁切线 ----------------
+    def cut_segments(path: str, page: int = 0) -> list:
+        """横中线上那几条线：只看 y 落在纸高的 1/2 附近、水平走向的路径。"""
+        with fitz.open(path) as d:
+            mid = d[page].rect.height / 2
+            return [dr["rect"] for dr in d[page].get_drawings()
+                    if abs(dr["rect"].y0 - mid) < 0.8 and abs(dr["rect"].y1 - mid) < 0.8]
+
+    segs = cut_segments(out6)
+    check("A6 裁切线 = 2 条（左右纸边各一条）", len(segs) == 2, f"got {len(segs)}")
+    longest = max((r.width for r in segs), default=0.0)
+    check("A6 裁切线长 8mm", abs(longest - 8 * pdfops.MM) < 0.4, f"{longest:.1f}pt")
+    check("A6 裁切线不穿画面（两条都在纸边）",
+          longest < pdfops.A4_W / 4
+          and all(r.x0 < 1 or r.x1 > pdfops.A4_W - 1 for r in segs),
+          str([f"{r.x0:.0f}-{r.x1:.0f}" for r in segs]))
+    check("A6 背面也画裁切线", len(cut_segments(out6, 1)) == 2, "背面一条都没有")
+
+    out6n = os.path.join(TMP, "b6_nomark.pdf")
+    pdfops.impose_booklet(src16, out6n, max_sheets=5, book_size="A6", cut_marks=False)
+    check("关掉裁切线就一根线都没有", len(cut_segments(out6n)) == 0, str(cut_segments(out6n)))
+
+    out6l = os.path.join(TMP, "b6_long.pdf")
+    pdfops.impose_booklet(src16, out6l, max_sheets=5, book_size="A6", cut_mark_mm=15)
+    long_seg = max((r.width for r in cut_segments(out6l)), default=0.0)
+    check("裁切线长度可调（15mm）", abs(long_seg - 15 * pdfops.MM) < 0.4, f"{long_seg:.1f}pt")
+    check("A5 小册子不长裁切线", len(cut_segments(out)) == 0, str(cut_segments(out)))
+
     # ---------------- 补空白 ----------------
     src14 = make_pdf("s14.pdf", 14)
     out14 = os.path.join(TMP, "b14.pdf")

@@ -208,11 +208,31 @@ def new_a4(landscape: bool = False) -> tuple[fitz.Document, fitz.Page]:
     return doc, doc.new_page(width=A4_W, height=A4_H)
 
 
-def _a6_from_a5(doc5: fitz.Document) -> fitz.Document:
+def draw_cut_mark(page: fitz.Page, y: float, length: float,
+                  width: float = 0.6, color: tuple = (0, 0, 0)) -> None:
+    """在页面高度 y 处、左右纸边各画一条水平短线，给裁纸刀对位。
+
+    为什么不画整条贯穿线：线一穿画面就压在正文上，印出来擦不掉，裁完还可能留半截在
+    成品里。裁切线只需要在纸边给出一个"刀该落在哪"的锚点，所以两条短线从纸边往里长
+    length，中间一个像素都不画。length <= 0 视为不画。
+    """
+    if length <= 0:
+        return
+    r = page.rect
+    page.draw_line(fitz.Point(r.x0, y), fitz.Point(r.x0 + length, y),
+                   color=color, width=width)
+    page.draw_line(fitz.Point(r.x1 - length, y), fitz.Point(r.x1, y),
+                   color=color, width=width)
+
+
+def _a6_from_a5(doc5: fitz.Document, cut_marks: bool = True,
+                cut_mark_mm: float = 8.0) -> fitz.Document:
     """把 A5 小册子的每一面两两上下拼成 A4（A6 成书）。
 
     配对规则：正面与正面同张（0,2），背面与背面同张（1,3）。
     这样沿中线横切后，上/下两张各自"正面-背面"仍然对得上。
+
+    cut_marks：中线左右纸边各画一条 cut_mark_mm 长的裁切线（默认 8mm）。
     """
     out = fitz.open()
     n = len(doc5)
@@ -225,10 +245,8 @@ def _a6_from_a5(doc5: fitz.Document) -> fitz.Document:
                     continue
                 cell = fitz.Rect(0, j * half_h, A4_W, (j + 1) * half_h)
                 page.show_pdf_page(cell, doc5, idx, keep_proportion=True)
-            # 横切辅助线
-            page.draw_line(fitz.Point(0, half_h), fitz.Point(A4_W, half_h),
-                           color=(0.7, 0.25, 0.2), width=0.6,
-                           dashes="[3 3] 0")
+            if cut_marks:
+                draw_cut_mark(page, half_h, cut_mark_mm * MM)
     return out
 
 
@@ -237,7 +255,14 @@ def impose_booklet(src_path: str, out_path: str, max_sheets: int = 5,
                    mode: str = "contain", margin_mm: float = 0.0,
                    skip: int = 0, start_page: int = 1,
                    book_size: str = "A5",
-                   progress: ProgressCb = None) -> dict:
+                   progress: ProgressCb = None,
+                   cut_marks: bool = True,
+                   cut_mark_mm: float = 8.0) -> dict:
+    """小册子拼版。
+
+    cut_marks / cut_mark_mm 只对 book_size="A6" 有效：中线左右纸边各画一条
+    cut_mark_mm 长的裁切线。A5 是对折成书，不需要裁，这两个参数会被忽略。
+    """
     src = fitz.open(src_path)
     plan = booklet_plan(len(src), max_sheets, skip, start_page)
     out = fitz.open()
@@ -279,7 +304,7 @@ def impose_booklet(src_path: str, out_path: str, max_sheets: int = 5,
                 progress(done, total)
     sheets_total = sum(len(p["sheets"]) for p in plan)
     if book_size == "A6":
-        final = _a6_from_a5(out)
+        final = _a6_from_a5(out, cut_marks=cut_marks, cut_mark_mm=cut_mark_mm)
         out.close()
         out = final
         sheets_total = len(out) // 2
@@ -293,6 +318,8 @@ def impose_booklet(src_path: str, out_path: str, max_sheets: int = 5,
     return {"signatures": len(plan), "sheets": sheets_total,
             "pages": pages_total, "blanks": blanks,
             "groups": [p["count"] for p in plan], "size": book_size,
+            "cut_marks": bool(cut_marks and cut_mark_mm > 0 and book_size == "A6"),
+            "cut_mark_mm": cut_mark_mm if book_size == "A6" else 0.0,
             "margins_mm": _edge_margins(_cells, (("right", "center"), ("left", "center")),
                                         sheet_w, sheet_h, _pw, _ph, margin, True)}
 
