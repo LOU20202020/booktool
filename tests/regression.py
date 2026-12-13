@@ -27,6 +27,7 @@ _C.bundle_root = _real_root
 """
 from __future__ import annotations
 
+import math
 import os
 import sys
 import tempfile
@@ -175,7 +176,7 @@ def main() -> int:
     pdfops.impose_booklet(src16, outpk6, max_sheets=5, book_size="A6",
                           punch=dict(pk, both_sides=True))
     d6 = dots(outpk6)
-    check("A6 一张纸两本 = 10 个点", len(d6) == 10, f"got {len(d6)}")
+    check("A6 一张纸上下各一组孔 = 10 个点", len(d6) == 10, f"got {len(d6)}")
     with fitz.open(outpk6) as d:
         H6 = d[0].rect.height
     up = [y for y in centers(d6) if y < H6 / 2]
@@ -213,6 +214,25 @@ def main() -> int:
     check("A6 也能带补白页", not err, err)
     check("不勾补白就不变", pdfops.impose_booklet(
         src12, os.path.join(TMP, "b_nopad.pdf"), max_sheets=5)["sheets"] == 3, "12 页应 3 张")
+
+    # ---------------- A6 帖内张数必须成双 ----------------
+    # 一张 A4 装两页 A6，帖内张数单数就有一页配不上、切开是半张废纸
+    odd = []
+    for tot in range(8, 401, 4):
+        if math.ceil(tot / 4) % 2:      # 总张数单数的情况由"末尾补 4 页"兜住，见下一条
+            continue
+        for cap in (2, 4, 6, 8):
+            for c in pdfops.split_signatures_a6(tot, cap):
+                if math.ceil(c / 4) % 2:
+                    odd.append((tot, cap, c))
+    check("A6 每帖张数都是偶数（总张数成双时）", not odd, str(odd[:3]))
+    check("A6 分帖页数不多不少",
+          sum(pdfops.split_signatures_a6(199, 4)) == 199, str(pdfops.split_signatures_a6(199, 4)))
+    st_odd = pdfops.impose_booklet(src12, os.path.join(TMP, "b_a6odd.pdf"),
+                                   max_sheets=5, book_size="A6")
+    check("A6 单数张的稿子会补到成双（12 面 3 张 → 16 面 4 张 → 2 张 A4）",
+          st_odd["sheets"] == 2 and st_odd["pages"] == 4,
+          f"{st_odd['sheets']} 张 / {st_odd['pages']} 页")
 
     # ---------------- 整页空白（没有内容流）----------------
     # 真书稿里章前页、凑印张的空白页就是这种：show_pdf_page 抛

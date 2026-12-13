@@ -263,7 +263,11 @@ class BookletPage(ToolPage):
         skip = max(0, int(self.start_page.value()) - 1)
         # 补白页要算进页数：册数/张数/空白全都会变，预览和统计必须一致
         total = max(0, n - skip) + 2 * self._pad_count()
-        plan = pdfops.booklet_plan(total, per_sig)
+        if self.book_size.index() == 1 and total and math.ceil(total / 4) % 2:
+            total += 4          # A6 一张 A4 装两页：总张数凑成双，末尾补 4 页
+        plan = pdfops.booklet_plan(total, per_sig,
+                                   splitter=pdfops.split_signatures_a6
+                                   if self.book_size.index() == 1 else None)
         sheets = sum(len(p["sheets"]) for p in plan)
         blanks = sum(1 for p in plan for s in p["sheets"]
                      for x in s if x is None or x > p["count"])

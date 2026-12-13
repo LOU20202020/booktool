@@ -172,15 +172,55 @@ def booklet_sheets(pages_in_sig: int) -> list[list[int | None]]:
     return out
 
 
+def split_signatures_a6(total_pages: int, max_sheets: int = 5) -> list[int]:
+    """A6 成书的分帖：每帖张数取偶数。
+
+    A6 一张 A4 要装两页（上半前半叠、下半后半叠），帖内张数是单数时就有一页没有
+    配对的下半，切完会白掉半张纸。所以这里按"两张一对"来分量，并保证末帖也是偶数张。
+    """
+    total_pages = max(int(total_pages), 0)
+    if total_pages == 0:
+        return []
+    total_sheets = math.ceil(total_pages / 4)
+    cap = max(1, int(max_sheets) // 2)              # 每帖最多几对
+    pairs = math.ceil(total_sheets / 2)
+    if pairs <= cap:
+        out = [total_pages]
+    else:
+        k = max(1, int(round(pairs / cap)))
+        while k > 1 and pairs / k > cap + 0.5:
+            k += 1
+        while k > 1 and pairs // k < 1:
+            k -= 1
+        base, rem = divmod(pairs, k)
+        out, left = [], total_pages
+        for i in range(k):
+            take = min((base + (0 if i < k - rem else 1)) * 8, left)
+            out.append(take)
+            left -= take
+        out = [x for x in out if x > 0]
+    # 末帖页数可能正好落在单数张上（例如 20 面 = 5 张）：从上一帖挪 4 页过来凑成双
+    while len(out) > 1 and math.ceil(out[-1] / 4) % 2 and out[-2] > 4:
+        out[-1] += 4
+        out[-2] -= 4
+    while len(out) > 1 and math.ceil(out[-2] / 4) % 2 and out[-1] > 4:
+        out[-2] += 4
+        out[-1] -= 4
+    return out
+
+
 def booklet_plan(total_pages: int, max_sheets: int = 5, skip: int = 0,
-                 start_page: int = 1) -> list[dict]:
-    """返回 [{offset, count, sheets:[...]}, ...]，供渲染与统计共用。"""
+                 start_page: int = 1, splitter=None) -> list[dict]:
+    """返回 [{offset, count, sheets:[...]}, ...]，供渲染与统计共用。
+
+    splitter：分帖函数，默认 split_signatures；A6 成书传 split_signatures_a6。
+    """
     offset = skip + (start_page - 1)
     effective = total_pages - offset
     if effective <= 0:
         return []
     plan, cursor = [], offset
-    for count in split_signatures(effective, max_sheets):
+    for count in (splitter or split_signatures)(effective, max_sheets):
         plan.append({"offset": cursor, "count": count,
                      "sheets": booklet_sheets(count)})
         cursor += count
@@ -344,8 +384,9 @@ def _a6_from_a5(doc5: fitz.Document, sig_sheets: Sequence[int] | None = None,
     return out, holes
 
 
-def _pad_blank_pages(src: fitz.Document, offset: int, pad: int) -> fitz.Document:
-    """把 src[offset:] 前后各补 pad 张真空白页（无内容流，place_page 会当成留白跳过）。
+def _pad_blank_pages(src: fitz.Document, offset: int, pad: int,
+                     extra_tail: int = 0) -> fitz.Document:
+    """把 src[offset:] 前后各补 pad 张真空白页，末尾再多补 extra_tail 张。
 
     为什么要单独建一份文档而不是在拼版里算偏移：补白页会影响帖数、页序、跨帖配对，
     让 plan 直接看"补过白的页数"最不容易错；代价是多一次 insert_pdf，可接受。
@@ -357,7 +398,7 @@ def _pad_blank_pages(src: fitz.Document, offset: int, pad: int) -> fitz.Document
         out.new_page(width=w, height=h)
     if len(src) > offset:
         out.insert_pdf(src, from_page=offset, to_page=len(src) - 1)
-    for _ in range(pad):
+    for _ in range(pad + max(0, int(extra_tail))):
         out.new_page(width=w, height=h)
     return out
 
@@ -385,9 +426,16 @@ def impose_booklet(src_path: str, out_path: str, max_sheets: int = 5,
     """
     src = fitz.open(src_path)
     pad = max(0, int(pad_blank))
-    if pad:
-        offset = skip + (start_page - 1)
-        padded = _pad_blank_pages(src, offset, pad)
+    offset = skip + (start_page - 1)
+    extra = 0
+    if book_size == "A6":
+        # 总张数也得是偶数（一张 A4 装两页）；单数就在末尾补 4 页，
+        # 否则末帖会有一页没有配对的下半，切开后是半张废纸
+        eff = max(0, len(src) - offset) + 2 * pad
+        if eff and math.ceil(eff / 4) % 2:
+            extra = 4
+    if pad or extra:
+        padded = _pad_blank_pages(src, offset, pad, extra)
         src.close()
         src = padded
         skip, start_page = 0, 1          # 已经截过前段，偏移不能再算一遍
@@ -395,7 +443,8 @@ def impose_booklet(src_path: str, out_path: str, max_sheets: int = 5,
     # 单数会白掉半张纸，所以按偶数张分帖
     if book_size == "A6":
         max_sheets = max(2, int(max_sheets) // 2 * 2)
-    plan = booklet_plan(len(src), max_sheets, skip, start_page)
+    plan = booklet_plan(len(src), max_sheets, skip, start_page,
+                        split_signatures_a6 if book_size == "A6" else None)
     out = fitz.open()
     gutter = 0.0          # A4 横向的一半正好是 A5，中缝不留白
     margin = margin_mm * MM
